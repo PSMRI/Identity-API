@@ -236,7 +236,7 @@ class RmnchDataSyncServiceImplTest {
 		@DisplayName("birth details in the same payload are synced alongside the beneficiary")
 		void birthDetailsAreSyncedAlongside() throws Exception {
 			stubBeneficiaryDetailsSync();
-			when(bornBirthRepo.getByRegID(BEN_REG_ID)).thenReturn(null);
+			when(bornBirthRepo.getByRegID(BEN_REG_ID)).thenReturn(Collections.emptyList());
 			when(bornBirthRepo.saveAll(any())).thenAnswer(invocation -> {
 				List<RMNCHBornBirthDetails> supplied = invocation.getArgument(0);
 				supplied.forEach(record -> record.setId(22L));
@@ -274,7 +274,7 @@ class RmnchDataSyncServiceImplTest {
 		@DisplayName("a synced CBAC screening starts with its diagnosis outcomes unchecked")
 		void syncedCbacScreeningStartsUnchecked() throws Exception {
 			stubBeneficiaryDetailsSync();
-			when(cbacRepo.getByRegID(BEN_REG_ID)).thenReturn(null);
+			when(cbacRepo.getByRegID(BEN_REG_ID)).thenReturn(Collections.emptyList());
 			when(cbacRepo.saveAll(any())).thenAnswer(invocation -> {
 				List<RMNCHCBACdetails> supplied = invocation.getArgument(0);
 				supplied.forEach(record -> record.setId(33L));
