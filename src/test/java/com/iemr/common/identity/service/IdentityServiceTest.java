@@ -1381,9 +1381,9 @@ class IdentityServiceTest {
 		}
 
 		@Test
-		@DisplayName("unprovisioned identifiers are counted for the local pool")
+		@DisplayName("only unprovisioned, unreserved identifiers are counted for the local pool")
 		void unprovisionedIdentifiersAreCounted() {
-			when(regIdRepo.countByProvisioned(false)).thenReturn(120L);
+			when(regIdRepo.countByProvisionedAndReserved(false, false)).thenReturn(120L);
 
 			assertEquals(120L, service.checkBenIDAvailabilityLocal());
 		}
