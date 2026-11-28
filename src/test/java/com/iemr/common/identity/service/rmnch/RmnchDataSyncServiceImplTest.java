@@ -160,7 +160,7 @@ class RmnchDataSyncServiceImplTest {
 			});
 
 			String response = service.syncDataToAmrit(
-					"{\"beneficiaryDetails\":[{\"benficieryid\":4001,\"firstName\":\"Asha\"}]}");
+					"{\"beneficiaryDetails\":[{\"benficieryid\":4001,\"firstName\":\"Asha\"}]}", "Bearer token");
 
 			ArgumentCaptor<List<RMNCHBeneficiaryDetailsRmnch>> captor = captor();
 			verify(benDetailsRmnchRepo).saveAll(captor.capture());
@@ -181,7 +181,7 @@ class RmnchDataSyncServiceImplTest {
 				return new ArrayList<>(supplied);
 			});
 
-			service.syncDataToAmrit("{\"beneficiaryDetails\":[{\"benficieryid\":4001,\"firstName\":\"Asha\"}]}");
+			service.syncDataToAmrit("{\"beneficiaryDetails\":[{\"benficieryid\":4001,\"firstName\":\"Asha\"}]}", "Bearer token");
 
 			ArgumentCaptor<List<RMNCHBeneficiaryDetailsRmnch>> captor = captor();
 			verify(benDetailsRmnchRepo).saveAll(captor.capture());
@@ -201,7 +201,7 @@ class RmnchDataSyncServiceImplTest {
 			});
 
 			service.syncDataToAmrit("{\"beneficiaryDetails\":[{\"benficieryid\":4001,\"firstName\":\"Asha\","
-					+ "\"lastName\":\"Devi\",\"genderId\":2,\"gender\":\"Female\"}]}");
+					+ "\"lastName\":\"Devi\",\"genderId\":2,\"gender\":\"Female\"}]}", "Bearer token");
 
 			verify(detailsRepo).saveAll(any());
 			assertEquals("Asha", platformRow.getFirstName());
@@ -225,7 +225,7 @@ class RmnchDataSyncServiceImplTest {
 			});
 
 			service.syncDataToAmrit("{\"beneficiaryDetails\":[{\"benficieryid\":4001,"
-					+ "\"relatedBeneficiaryIds\":[11,22,33]}]}");
+					+ "\"relatedBeneficiaryIds\":[11,22,33]}]}", "Bearer token");
 
 			ArgumentCaptor<List<RMNCHBeneficiaryDetailsRmnch>> captor = captor();
 			verify(benDetailsRmnchRepo).saveAll(captor.capture());
@@ -244,7 +244,7 @@ class RmnchDataSyncServiceImplTest {
 			});
 
 			String response = service.syncDataToAmrit("{\"beneficiaryDetails\":[{\"benficieryid\":4001}],"
-					+ "\"bornBirthDeatils\":[{\"benficieryid\":4001}]}");
+					+ "\"bornBirthDeatils\":[{\"benficieryid\":4001}]}", "Bearer token");
 
 			verify(bornBirthRepo).saveAll(any());
 			assertTrue(response.contains("22"));
@@ -256,14 +256,14 @@ class RmnchDataSyncServiceImplTest {
 			stubBeneficiaryDetailsSync();
 			RMNCHBornBirthDetails existing = new RMNCHBornBirthDetails();
 			existing.setBornBirthDeatilsId(66L);
-			when(bornBirthRepo.getByRegID(BEN_REG_ID)).thenReturn(existing);
+			when(bornBirthRepo.getByRegID(BEN_REG_ID)).thenReturn(List.of(existing));
 			when(bornBirthRepo.saveAll(any())).thenAnswer(invocation -> {
 				List<RMNCHBornBirthDetails> supplied = invocation.getArgument(0);
 				return new ArrayList<>(supplied);
 			});
 
 			service.syncDataToAmrit("{\"beneficiaryDetails\":[{\"benficieryid\":4001}],"
-					+ "\"bornBirthDeatils\":[{\"benficieryid\":4001}]}");
+					+ "\"bornBirthDeatils\":[{\"benficieryid\":4001}]}", "Bearer token");
 
 			ArgumentCaptor<List<RMNCHBornBirthDetails>> captor = captor();
 			verify(bornBirthRepo).saveAll(captor.capture());
@@ -282,7 +282,7 @@ class RmnchDataSyncServiceImplTest {
 			});
 
 			service.syncDataToAmrit("{\"beneficiaryDetails\":[{\"benficieryid\":4001}],"
-					+ "\"cBACDetails\":[{\"benficieryid\":4001}]}");
+					+ "\"cBACDetails\":[{\"benficieryid\":4001}]}", "Bearer token");
 
 			ArgumentCaptor<List<RMNCHCBACdetails>> captor = captor();
 			verify(cbacRepo).saveAll(captor.capture());
@@ -308,7 +308,7 @@ class RmnchDataSyncServiceImplTest {
 			});
 
 			String response = service.syncDataToAmrit("{\"beneficiaryDetails\":[{\"benficieryid\":4001}],"
-					+ "\"houseHoldDetails\":[{\"houseoldId\":555}]}");
+					+ "\"houseHoldDetails\":[{\"houseoldId\":555}]}", "Bearer token");
 
 			ArgumentCaptor<List<RMNCHHouseHoldDetails>> captor = captor();
 			verify(houseHoldRepo).saveAll(captor.capture());
@@ -320,14 +320,14 @@ class RmnchDataSyncServiceImplTest {
 		@ValueSource(strings = { "", "{}", "{\"beneficiaryDetails\":[]}" })
 		@DisplayName("a payload with no beneficiary is rejected rather than silently syncing nothing")
 		void payloadWithNoBeneficiaryIsRejected(String payload) {
-			assertThrows(Exception.class, () -> service.syncDataToAmrit(payload));
+			assertThrows(Exception.class, () -> service.syncDataToAmrit(payload, "Bearer token"));
 			verify(benDetailsRmnchRepo, never()).saveAll(any());
 		}
 
 		@Test
 		@DisplayName("a null payload is rejected")
 		void nullPayloadIsRejected() {
-			assertThrows(Exception.class, () -> service.syncDataToAmrit(null));
+			assertThrows(Exception.class, () -> service.syncDataToAmrit(null, "Bearer token"));
 		}
 
 		@Test
@@ -339,7 +339,7 @@ class RmnchDataSyncServiceImplTest {
 			when(benDetailsRmnchRepo.saveAll(any())).thenThrow(new IllegalStateException("deadlock"));
 
 			assertThrows(Exception.class,
-					() -> service.syncDataToAmrit("{\"beneficiaryDetails\":[{\"benficieryid\":4001}]}"));
+					() -> service.syncDataToAmrit("{\"beneficiaryDetails\":[{\"benficieryid\":4001}]}", "Bearer token"));
 		}
 
 		private void stubBeneficiaryDetailsSync() {
