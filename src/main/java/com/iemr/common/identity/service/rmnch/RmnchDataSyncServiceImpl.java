@@ -298,9 +298,12 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 														: null;
 										staleCopy = isStaleCopy(obj, temp, pushedBy);
 										if (staleCopy) {
+											String missing = temp.getHouseoldId() != null ? "household " + temp.getHouseoldId()
+													: "place of living";
 											keepSavedRow(obj, temp);
-											logger.info("STOP-752 stale copy for benRegID " + benRegID + " pushed by "
-													+ pushedBy + ": saved details kept, only vitals taken");
+											logger.info("Beneficiary sync: ignored out-of-date copy of beneficiaryID {} (benRegID {}) "
+													+ "pushed by {} (registered by {}); it was missing {}. Saved details kept, only vitals saved.",
+													obj.getBenficieryid(), benRegID, pushedBy, temp.getCreatedBy(), missing);
 										} else {
 											keepSavedPlaceAndLocation(obj, temp);
 											keepSavedHousehold(obj, temp);
