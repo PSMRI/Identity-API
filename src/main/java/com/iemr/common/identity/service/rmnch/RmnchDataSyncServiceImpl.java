@@ -284,16 +284,34 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 									if (benJsonForPhone.has("villagename") && !benJsonForPhone.get("villagename").isJsonNull())
 										obj.setVillageName(benJsonForPhone.get("villagename").getAsString());
 								}
+								// STOP-752: true when this push is another tablet's out-of-date copy of a
+								// beneficiary already saved here; nothing in it may replace saved details.
+								boolean staleCopy = false;
 								if(!rMNCHBeneficiaryDetailsRmnchRepo
 										.getByRegID(benRegID).isEmpty()){
 									RMNCHBeneficiaryDetailsRmnch temp = rMNCHBeneficiaryDetailsRmnchRepo
 											.getByRegID(benRegID).get(0);
 									if (temp != null) {
 										obj.setBeneficiaryDetails_RmnchId(temp.getBeneficiaryDetails_RmnchId());
+										String pushedBy = demog != null && demog.has("createdBy")
+												&& !demog.get("createdBy").isJsonNull() ? demog.get("createdBy").getAsString()
+														: null;
+										staleCopy = isStaleCopy(obj, temp, pushedBy);
+										if (staleCopy) {
+											keepSavedRow(obj, temp);
+											logger.info("STOP-752 stale copy for benRegID " + benRegID + " pushed by "
+													+ pushedBy + ": saved details kept, only vitals taken");
+										} else {
+											keepSavedPlaceAndLocation(obj, temp);
+											keepSavedHousehold(obj, temp);
+										}
+										obj.setRegistrationDate(earliestPlausible(temp.getRegistrationDate(),
+												obj.getRegistrationDate()));
 										if (isPlausibleDeviceTimestamp(temp.getCreatedDate())) {
 											// Already has a good CreatedDate from the first sync — a later
-											// re-sync must never overwrite it.
-											obj.setCreatedDate(temp.getCreatedDate());
+											// re-sync must never move it later. STOP-752: if another tablet's
+											// copy arrived first, the registering tablet's earlier date wins.
+											obj.setCreatedDate(earliestPlausible(temp.getCreatedDate(), obj.getCreatedDate()));
 										} else if (isPlausibleDeviceTimestamp(obj.getCreatedDate())) {
 											// Stored value was garbage but this re-sync brought a plausible
 											// one from the device — self-heal using it (obj already has it).
@@ -313,7 +331,7 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 
 
 
-								if (obj.getRelatedBeneficiaryIds() != null
+								if (!staleCopy && obj.getRelatedBeneficiaryIds() != null
 										&& obj.getRelatedBeneficiaryIds().length > 0) {
 									StringBuffer sb = new StringBuffer();
 									int pointer = 0;
@@ -335,20 +353,47 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 								if(!rMNCHBenDetailsRepo.getByBenRegID(obj.getBenRegId()).isEmpty()){
 									RMNCHMBeneficiarydetail rmnchmBeneficiarydetail =
 											rMNCHBenDetailsRepo.getByBenRegID(obj.getBenRegId()).get(0);
-									if (rmnchmBeneficiarydetail != null) {
-										rmnchmBeneficiarydetail.setFirstName(obj.getFirstName());
-										rmnchmBeneficiarydetail.setLastName(obj.getLastName());
-										rmnchmBeneficiarydetail.setFatherName(obj.getFatherName());
-										rmnchmBeneficiarydetail.setMotherName(obj.getMotherName());
-										rmnchmBeneficiarydetail.setDob(obj.getDob());
-										rmnchmBeneficiarydetail.setSpousename(obj.getSpousename());
-										rmnchmBeneficiarydetail.setGender(obj.getGender());
-										rmnchmBeneficiarydetail.setGenderId(obj.getGenderId());
-										rmnchmBeneficiarydetail.setMaritalstatus(obj.getMaritalstatus());
-										rmnchmBeneficiarydetail.setMaritalstatusId(obj.getMaritalstatusId());
-										rmnchmBeneficiarydetail.setPlaceOfCurrentLiving(obj.getPlaceOfCurrentLiving());
-										rmnchmBeneficiarydetail.setOtherPlaceOfCurrentLiving(obj.getOtherPlaceOfCurrentLiving());
-										rmnchmBeneficiarydetail.setInstitutionName(obj.getInstitutionName());
+									// STOP-752: a stale copy from another tablet must not touch the saved
+									// name/DOB/marital status/address; only the ABHA link (additive) is kept.
+									if (rmnchmBeneficiarydetail != null && staleCopy) {
+										if (obj.getAbhaId() != null && !obj.getAbhaId().isEmpty() && obj.getDob() != null) {
+											mapHealthIDToBeneficiary(authorization, obj.getBenRegId().longValue(),
+													obj.getBenficieryid().longValue(), obj.getAbhaId(), obj.getCreatedBy(),
+													obj.getFirstName(), obj.getLastName(), obj.getDob().toString(),
+													obj.getProviderServiceMapID());
+										}
+									} else if (rmnchmBeneficiarydetail != null) {
+										// STOP-752: only replace with a value that was actually sent.
+										if (hasText(obj.getFirstName()))
+											rmnchmBeneficiarydetail.setFirstName(obj.getFirstName());
+										if (hasText(obj.getLastName()))
+											rmnchmBeneficiarydetail.setLastName(obj.getLastName());
+										if (hasText(obj.getFatherName()))
+											rmnchmBeneficiarydetail.setFatherName(obj.getFatherName());
+										if (hasText(obj.getMotherName()))
+											rmnchmBeneficiarydetail.setMotherName(obj.getMotherName());
+										if (obj.getDob() != null)
+											rmnchmBeneficiarydetail.setDob(obj.getDob());
+										if (hasText(obj.getSpousename()))
+											rmnchmBeneficiarydetail.setSpousename(obj.getSpousename());
+										if (hasText(obj.getGender()))
+											rmnchmBeneficiarydetail.setGender(obj.getGender());
+										if (obj.getGenderId() != null)
+											rmnchmBeneficiarydetail.setGenderId(obj.getGenderId());
+										if (hasText(obj.getMaritalstatus()))
+											rmnchmBeneficiarydetail.setMaritalstatus(obj.getMaritalstatus());
+										if (obj.getMaritalstatusId() != null)
+											rmnchmBeneficiarydetail.setMaritalstatusId(obj.getMaritalstatusId());
+										// STOP-752: an update without these fields must not erase the saved values
+										if (hasText(obj.getPlaceOfCurrentLiving())) {
+											rmnchmBeneficiarydetail.setPlaceOfCurrentLiving(obj.getPlaceOfCurrentLiving());
+										}
+										if (hasText(obj.getOtherPlaceOfCurrentLiving())) {
+											rmnchmBeneficiarydetail.setOtherPlaceOfCurrentLiving(obj.getOtherPlaceOfCurrentLiving());
+										}
+										if (hasText(obj.getInstitutionName())) {
+											rmnchmBeneficiarydetail.setInstitutionName(obj.getInstitutionName());
+										}
 										// STOP-444 followup fix: these were previously never re-synced on an edit of an
 										// existing beneficiary, so any change to them from the app was silently dropped.
 										if (obj.getCommunity() != null) {
@@ -819,6 +864,108 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 		long epochDayZero = 24L * 60 * 60 * 1000; // guard band around 1970-01-01 for epoch defaults
 		long now = System.currentTimeMillis();
 		return createdDate.getTime() > epochDayZero && createdDate.getTime() <= now;
+	}
+
+	private static boolean hasText(String value) {
+		return value != null && !value.isBlank();
+	}
+
+	private static boolean hasCoordinate(java.math.BigDecimal value) {
+		return value != null && value.signum() != 0;
+	}
+
+	/**
+	 * STOP-752: a tablet can re-send an existing beneficiary without its place-of-living and
+	 * location block (place, other place, institution, GPS, mobile-of-relation). Saving that
+	 * payload as-is replaced the stored values with empty ones. Keep the stored value for any
+	 * of these fields the incoming record leaves empty; a value that is sent still wins.
+	 */
+	void keepSavedPlaceAndLocation(RMNCHBeneficiaryDetailsRmnch incoming, RMNCHBeneficiaryDetailsRmnch saved) {
+		if (!hasText(incoming.getPlaceOfCurrentLiving()))
+			incoming.setPlaceOfCurrentLiving(saved.getPlaceOfCurrentLiving());
+		if (!hasText(incoming.getOtherPlaceOfCurrentLiving()))
+			incoming.setOtherPlaceOfCurrentLiving(saved.getOtherPlaceOfCurrentLiving());
+		if (!hasText(incoming.getInstitutionName()))
+			incoming.setInstitutionName(saved.getInstitutionName());
+		if (!hasText(incoming.getDigipin()))
+			incoming.setDigipin(saved.getDigipin());
+		if (incoming.getGpsTimestamp() == null)
+			incoming.setGpsTimestamp(saved.getGpsTimestamp());
+		if (!hasCoordinate(incoming.getLatitude()) && !hasCoordinate(incoming.getLongitude())) {
+			incoming.setLatitude(saved.getLatitude());
+			incoming.setLongitude(saved.getLongitude());
+		}
+		if (!hasText(incoming.getMobilenoofRelation())) {
+			incoming.setMobilenoofRelation(saved.getMobilenoofRelation());
+			if (incoming.getMobilenoofRelationId() == null || incoming.getMobilenoofRelationId() == 0)
+				incoming.setMobilenoofRelationId(saved.getMobilenoofRelationId());
+		}
+	}
+
+	/**
+	 * STOP-752: a tablet can hold a copy of a beneficiary pulled before the registering tablet's
+	 * full push arrived (no household, relation "Other", position 0, no place of living). When it
+	 * later saves TB screening or vitals it re-sends that whole copy. The app never clears a saved
+	 * household or place of living on an edit (2.3.1+), so a push that lacks them while the saved
+	 * row has them is such a copy, unless it was sent by the user who registered the beneficiary
+	 * (older app builds cleared them on the registrant's own edits).
+	 */
+	boolean isStaleCopy(RMNCHBeneficiaryDetailsRmnch incoming, RMNCHBeneficiaryDetailsRmnch saved, String pushedBy) {
+		boolean householdMissing = saved.getHouseoldId() != null && incoming.getHouseoldId() == null;
+		boolean placeMissing = saved.getHouseoldId() == null && incoming.getHouseoldId() == null
+				&& hasText(saved.getPlaceOfCurrentLiving()) && !hasText(incoming.getPlaceOfCurrentLiving());
+		if (!householdMissing && !placeMissing)
+			return false;
+		boolean registrantsOwnEdit = hasText(pushedBy) && pushedBy.trim().equalsIgnoreCase(saved.getCreatedBy());
+		return !registrantsOwnEdit;
+	}
+
+	/**
+	 * STOP-752: the registrant's own edit from an older app build arrives without the household
+	 * link; keep the link and the relation to the head instead of turning the member into Non-HH.
+	 */
+	void keepSavedHousehold(RMNCHBeneficiaryDetailsRmnch incoming, RMNCHBeneficiaryDetailsRmnch saved) {
+		if (incoming.getHouseoldId() != null || saved.getHouseoldId() == null)
+			return;
+		incoming.setHouseoldId(saved.getHouseoldId());
+		boolean incomingRelationIsDefault = !hasText(incoming.getFamilyHeadRelation())
+				|| "Other".equalsIgnoreCase(incoming.getFamilyHeadRelation().trim());
+		if (incomingRelationIsDefault && hasText(saved.getFamilyHeadRelation()))
+			incoming.setFamilyHeadRelation(saved.getFamilyHeadRelation());
+		if (incoming.getFamilyHeadRelationPosition() == null || incoming.getFamilyHeadRelationPosition() == 0)
+			incoming.setFamilyHeadRelationPosition(saved.getFamilyHeadRelationPosition());
+	}
+
+	/**
+	 * STOP-752: replace every stored column of a stale copy with the saved value, so saving it
+	 * changes nothing. Non-stored fields (vitals, name, address, ...) stay as sent: vitals are
+	 * written to t_phy_anthropometry / t_phy_vitals, and the rest is not applied for a stale copy.
+	 */
+	void keepSavedRow(RMNCHBeneficiaryDetailsRmnch incoming, RMNCHBeneficiaryDetailsRmnch saved) {
+		for (java.lang.reflect.Field field : RMNCHBeneficiaryDetailsRmnch.class.getDeclaredFields()) {
+			if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+					|| field.isAnnotationPresent(jakarta.persistence.Transient.class))
+				continue;
+			try {
+				field.setAccessible(true);
+				field.set(incoming, field.get(saved));
+			} catch (IllegalAccessException e) {
+				throw new IllegalStateException("Cannot copy saved value of " + field.getName(), e);
+			}
+		}
+	}
+
+	/** The earlier of two dates, ignoring one that is not a plausible device date. */
+	private Timestamp earliestPlausible(Timestamp saved, Timestamp incoming) {
+		boolean savedOk = isPlausibleDeviceTimestamp(saved);
+		boolean incomingOk = isPlausibleDeviceTimestamp(incoming);
+		if (savedOk && incomingOk)
+			return saved.before(incoming) ? saved : incoming;
+		if (savedOk)
+			return saved;
+		if (incomingOk)
+			return incoming;
+		return saved != null ? saved : incoming;
 	}
 
 	// STOP-444 followup fix: address (pinCode/block/district/village) and phone number
