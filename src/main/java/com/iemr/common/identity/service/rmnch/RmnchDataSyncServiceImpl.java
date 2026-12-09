@@ -30,8 +30,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
@@ -209,6 +211,8 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 							// lowercase keys (e.g. "villageid") that don't case-match the Java fields, and
 							// i_bendemographics/benPhoneMaps are nested, not flat.
 							Map<BigInteger, JsonObject> benRawMap = new HashMap<>();
+							// STOP-895: out-of-date copies; their photo is not saved
+							Set<BigInteger> staleBenRegIds = new HashSet<>();
 							JsonArray benJsonArr = jsnOBJ.getAsJsonArray("beneficiaryDetails");
 							for (JsonElement el : benJsonArr) {
 								JsonObject benJson = el.getAsJsonObject();
@@ -298,6 +302,7 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 														: null;
 										staleCopy = isStaleCopy(obj, temp, pushedBy);
 										if (staleCopy) {
+											staleBenRegIds.add(benRegID);
 											String missing = temp.getHouseoldId() != null ? "household " + temp.getHouseoldId()
 													: "place of living";
 											keepSavedRow(obj, temp);
@@ -473,6 +478,9 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 							benDetailsExtraList.forEach((n) -> beneficiaryDetailsIds.add(n.getId()));
 							// update beneficiary data in i_beneficiarydetails table
 							rMNCHBenDetailsRepo.saveAll(benDetailsList);
+
+							// STOP-895: save the photo sent with an edit
+							saveEditedPhotos(benDetailsOriginalList, staleBenRegIds);
 
 							// Write anthropometry (height/weight/bmi/temperature) to db_iemr.t_phy_anthropometry /
 							// t_phy_vitals — i_beneficiarydetails_rmnch has no these columns. FLW-API getBeneficiaryData
@@ -871,6 +879,63 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 
 	private static boolean hasText(String value) {
 		return value != null && !value.isBlank();
+	}
+
+	/**
+	 * STOP-895: a photo added or changed while editing a beneficiary was never saved, so other
+	 * tablets kept showing the old one. user_image is @Transient, so it is read from the list
+	 * kept before saveAll. Out-of-date copies from another tablet (STOP-752) are skipped.
+	 */
+	private void saveEditedPhotos(List<RMNCHBeneficiaryDetailsRmnch> received, Set<BigInteger> staleBenRegIds) {
+		for (RMNCHBeneficiaryDetailsRmnch obj : received) {
+			if (obj.getBenRegId() != null && hasText(obj.getUser_image())
+					&& !staleBenRegIds.contains(obj.getBenRegId())) {
+				saveBeneficiaryImage(obj);
+			}
+		}
+	}
+
+	/**
+	 * STOP-895: saves the photo sent with a beneficiary edit into i_beneficiaryimage. Updates the
+	 * beneficiary's image row, or creates one and links it in the mapping when there is none.
+	 * The row is saved as pending upload so the van's MMU sync sends it to central (STOP-750).
+	 */
+	private void saveBeneficiaryImage(RMNCHBeneficiaryDetailsRmnch obj) {
+		RMNCHMBeneficiarymapping mapping = rMNCHMBenMappingRepo.getByBenRegId(obj.getBenRegId());
+		if (mapping == null) {
+			logger.warn("Beneficiary sync: photo not saved, no mapping for benRegID {}", obj.getBenRegId());
+			return;
+		}
+		String user = hasText(obj.getUpdatedBy()) ? obj.getUpdatedBy() : obj.getCreatedBy();
+		Timestamp now = new Timestamp(System.currentTimeMillis());
+
+		RMNCHMBeneficiaryImage image = null;
+		if (mapping.getBenImageId() != null && mapping.getVanID() != null) {
+			image = rMNCHBenImageRepo.getByIdAndVanID(mapping.getBenImageId().longValue(),
+					mapping.getVanID());
+		}
+		boolean isNew = image == null;
+		if (isNew) {
+			image = new RMNCHMBeneficiaryImage();
+			image.setCreatedBy(user);
+			image.setCreatedDate(now);
+			image.setVanID(mapping.getVanID());
+			image.setParkingPlaceID(mapping.getParkingPlaceID());
+		} else if (obj.getUser_image().equals(image.getUser_image())) {
+			return; // same photo as saved: nothing changed, nothing to upload
+		}
+		image.setUser_image(obj.getUser_image());
+		image.setModifiedBy(user);
+		image.setLastModDate(now);
+		image.setProcessed(PENDING_UPLOAD);
+		image = rMNCHBenImageRepo.save(image);
+
+		if (isNew) {
+			// FLW getBeneficiaryData and the MMU sync find the row by VanSerialNo
+			rMNCHBenImageRepo.updateVanSerialNo(image.getBenImageId());
+			mapping.setBenImageId(image.getBenImageId());
+			rMNCHMBenMappingRepo.save(mapping);
+		}
 	}
 
 	private static boolean hasCoordinate(java.math.BigDecimal value) {
