@@ -192,7 +192,14 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 
 				BigInteger benRegID = null;
 
-				if (jsnOBJ != null && jsnOBJ.has("beneficiaryDetails")) {
+				// AMM-2786: a household, CBAC or birth record can be sent without beneficiaries
+				// (e.g. an edit to household-only fields), so each part is saved on its own;
+				// only a request with none of them is rejected.
+				if (!hasItems(jsnOBJ, "beneficiaryDetails") && !hasItems(jsnOBJ, "houseHoldDetails")
+						&& !hasItems(jsnOBJ, "cBACDetails") && !hasItems(jsnOBJ, "bornBirthDeatils"))
+					throw new Exception("invalid/empty sync request data.");
+
+				if (hasItems(jsnOBJ, "beneficiaryDetails")) {
 					RMNCHBeneficiaryDetailsRmnch[] objArr = InputMapper.gson()
 							.fromJson(jsnOBJ.get("beneficiaryDetails"), RMNCHBeneficiaryDetailsRmnch[].class);
 					List<RMNCHBeneficiaryDetailsRmnch> benDetailsExtraList = Arrays.asList(objArr);
@@ -491,118 +498,116 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 									writeVitals(obj);
 								}
 							}
+					}
+				}
 
-						// born birth details
-						if (jsnOBJ != null && jsnOBJ.has("bornBirthDeatils")) {
-							RMNCHBornBirthDetails[] objArr1 = InputMapper.gson()
-									.fromJson(jsnOBJ.get("bornBirthDeatils"), RMNCHBornBirthDetails[].class);
-							List<RMNCHBornBirthDetails> bornBirthList = Arrays.asList(objArr1);
-							for (RMNCHBornBirthDetails obj : bornBirthList) {
-								benRegID = rMNCHMBenRegIdMapRepo.getRegID(obj.getBenficieryid());
-								obj.setBenRegId(benRegID);
-								if(!rMNCHBornBirthDetailsRepo.getByRegID(benRegID).isEmpty()){
-									RMNCHBornBirthDetails temp = rMNCHBornBirthDetailsRepo.getByRegID(benRegID).get(0);
-									if (temp != null)
-										obj.setBornBirthDeatilsId(temp.getBornBirthDeatilsId());
-								}
-								if (obj.getVanID() == null && vanID != null) {
-									obj.setVanID(vanID);
-									obj.setParkingPlaceID(parkingPlaceID);
-								}
-								obj.setProcessed(PENDING_UPLOAD);
-							}
-							bornBirthList = (ArrayList<RMNCHBornBirthDetails>) rMNCHBornBirthDetailsRepo
-									.saveAll(bornBirthList);
-							// success response
-							bornBirthList.forEach((n) -> bornBirthDeatilsIds.add(n.getId()));
+				// born birth details
+				if (hasItems(jsnOBJ, "bornBirthDeatils")) {
+					RMNCHBornBirthDetails[] objArr1 = InputMapper.gson()
+							.fromJson(jsnOBJ.get("bornBirthDeatils"), RMNCHBornBirthDetails[].class);
+					List<RMNCHBornBirthDetails> bornBirthList = Arrays.asList(objArr1);
+					for (RMNCHBornBirthDetails obj : bornBirthList) {
+						benRegID = rMNCHMBenRegIdMapRepo.getRegID(obj.getBenficieryid());
+						obj.setBenRegId(benRegID);
+						if(!rMNCHBornBirthDetailsRepo.getByRegID(benRegID).isEmpty()){
+							RMNCHBornBirthDetails temp = rMNCHBornBirthDetailsRepo.getByRegID(benRegID).get(0);
+							if (temp != null)
+								obj.setBornBirthDeatilsId(temp.getBornBirthDeatilsId());
 						}
-						// CBAC details
-						if (jsnOBJ != null && jsnOBJ.has("cBACDetails")) {
-							RMNCHCBACdetails[] objArr2 = InputMapper.gson().fromJson(jsnOBJ.get("cBACDetails"),
-									RMNCHCBACdetails[].class);
-							List<RMNCHCBACdetails> cbacList = Arrays.asList(objArr2);
-
-							for (RMNCHCBACdetails obj : cbacList) {
-								benRegID = rMNCHMBenRegIdMapRepo.getRegID(obj.getBenficieryid());
-								obj.setBenRegId(benRegID);
-								obj.setConfirmed_hrp("Not checked");
-								obj.setConfirmed_ncd("Not checked");
-								obj.setConfirmed_tb("Not checked");
-								obj.setConfirmed_ncd_diseases("Not checked");
-								obj.setDiagnosis_status("pending");
-								if(!rMNCHCBACDetailsRepo.getByRegID(benRegID).isEmpty()){
-									RMNCHCBACdetails temp = rMNCHCBACDetailsRepo.getByRegID(benRegID).get(0);
-									if (temp != null)
-										obj.setCBACDetailsid(temp.getCBACDetailsid());
-								}
-								if (obj.getVanID() == null && vanID != null) {
-									obj.setVanID(vanID);
-									obj.setParkingPlaceID(parkingPlaceID);
-								}
-								obj.setProcessed(PENDING_UPLOAD);
-							}
-
-							cbacList = (ArrayList<RMNCHCBACdetails>) rMNCHCBACDetailsRepo.saveAll(cbacList);
-							// success response
-							cbacList.forEach((n) -> cBACDetailsIds.add(n.getId()));
+						if (obj.getVanID() == null && vanID != null) {
+							obj.setVanID(vanID);
+							obj.setParkingPlaceID(parkingPlaceID);
 						}
-						// house hold details
-						if (jsnOBJ != null && jsnOBJ.has("houseHoldDetails")) {
-							RMNCHHouseHoldDetails[] objArr3 = InputMapper.gson()
-									.fromJson(jsnOBJ.get("houseHoldDetails"), RMNCHHouseHoldDetails[].class);
-							List<RMNCHHouseHoldDetails> houseHoldList = Arrays.asList(objArr3);
+						obj.setProcessed(PENDING_UPLOAD);
+					}
+					bornBirthList = (ArrayList<RMNCHBornBirthDetails>) rMNCHBornBirthDetailsRepo
+							.saveAll(bornBirthList);
+					// success response
+					bornBirthList.forEach((n) -> bornBirthDeatilsIds.add(n.getId()));
+				}
+				// CBAC details
+				if (hasItems(jsnOBJ, "cBACDetails")) {
+					RMNCHCBACdetails[] objArr2 = InputMapper.gson().fromJson(jsnOBJ.get("cBACDetails"),
+							RMNCHCBACdetails[].class);
+					List<RMNCHCBACdetails> cbacList = Arrays.asList(objArr2);
 
-							// Build gpsTimestamp map (sent as string, needs manual parse)
-							Map<Long, Long> hhTimestampMap = new HashMap<>();
-							JsonArray hhJsonArr = jsnOBJ.getAsJsonArray("houseHoldDetails");
-							for (JsonElement el : hhJsonArr) {
-								JsonObject hhJson = el.getAsJsonObject();
-								try {
-									if (hhJson.has("houseoldId") && !hhJson.get("houseoldId").isJsonNull()
-											&& hhJson.has("gpsTimestamp")
-											&& !hhJson.get("gpsTimestamp").isJsonNull()) {
-										hhTimestampMap.put(
-												Long.parseLong(hhJson.get("houseoldId").getAsString()),
-												hhJson.get("gpsTimestamp").getAsLong());
-									}
-								} catch (NumberFormatException ignored) {}
-							}
-
-							for (RMNCHHouseHoldDetails obj : houseHoldList) {
-								if(!rMNCHHouseHoldDetailsRepo
-										.getByHouseHoldID(obj.getHouseoldId()).isEmpty()){
-									RMNCHHouseHoldDetails temp = rMNCHHouseHoldDetailsRepo
-											.getByHouseHoldID(obj.getHouseoldId()).get(0);
-									if (temp != null)
-										obj.setHouseHoldDetailsId(temp.getHouseHoldDetailsId());
-									if (hhTimestampMap.containsKey(obj.getHouseoldId()))
-										obj.setGpsTimestamp(new Timestamp(hhTimestampMap.get(obj.getHouseoldId())));
-								}
-								// Set VanID/ParkingPlaceID for both NEW and existing households — this must
-								// stay OUTSIDE the "household already exists" block above (it's regressed
-								// back inside there twice already via merges), otherwise a brand-new
-								// household never gets VanID stamped, breaking van-scoped sync.
-								if (obj.getVanID() == null && vanID != null) {
-									obj.setVanID(vanID);
-									obj.setParkingPlaceID(parkingPlaceID);
-								}
-								// STOP-750: the tablet re-sends a household with every member push, with its own
-								// "P" once it has pushed it before; that must not mark it uploaded on this van.
-								obj.setProcessed(PENDING_UPLOAD);
-							}
-							houseHoldList = (ArrayList<RMNCHHouseHoldDetails>) rMNCHHouseHoldDetailsRepo
-									.saveAll(houseHoldList);
-							// The `id`/VanSerialNo field is Gson-collision-prone (see repo javadoc) —
-							// force it back to each row's own PK after save.
-							houseHoldList.forEach((n) -> rMNCHHouseHoldDetailsRepo
-									.updateVanSerialNo(n.getHouseHoldDetailsId()));
-							// success response
-							houseHoldList.forEach((n) -> houseHoldDetailsIds.add(n.getId()));
+					for (RMNCHCBACdetails obj : cbacList) {
+						benRegID = rMNCHMBenRegIdMapRepo.getRegID(obj.getBenficieryid());
+						obj.setBenRegId(benRegID);
+						obj.setConfirmed_hrp("Not checked");
+						obj.setConfirmed_ncd("Not checked");
+						obj.setConfirmed_tb("Not checked");
+						obj.setConfirmed_ncd_diseases("Not checked");
+						obj.setDiagnosis_status("pending");
+						if(!rMNCHCBACDetailsRepo.getByRegID(benRegID).isEmpty()){
+							RMNCHCBACdetails temp = rMNCHCBACDetailsRepo.getByRegID(benRegID).get(0);
+							if (temp != null)
+								obj.setCBACDetailsid(temp.getCBACDetailsid());
 						}
-					} else
-						throw new Exception("invalid/empty beneficiary request data.");
-				} else
-					throw new Exception("invalid/empty beneficiary request data.");
+						if (obj.getVanID() == null && vanID != null) {
+							obj.setVanID(vanID);
+							obj.setParkingPlaceID(parkingPlaceID);
+						}
+						obj.setProcessed(PENDING_UPLOAD);
+					}
+
+					cbacList = (ArrayList<RMNCHCBACdetails>) rMNCHCBACDetailsRepo.saveAll(cbacList);
+					// success response
+					cbacList.forEach((n) -> cBACDetailsIds.add(n.getId()));
+				}
+				// house hold details
+				if (hasItems(jsnOBJ, "houseHoldDetails")) {
+					RMNCHHouseHoldDetails[] objArr3 = InputMapper.gson()
+							.fromJson(jsnOBJ.get("houseHoldDetails"), RMNCHHouseHoldDetails[].class);
+					List<RMNCHHouseHoldDetails> houseHoldList = Arrays.asList(objArr3);
+
+					// Build gpsTimestamp map (sent as string, needs manual parse)
+					Map<Long, Long> hhTimestampMap = new HashMap<>();
+					JsonArray hhJsonArr = jsnOBJ.getAsJsonArray("houseHoldDetails");
+					for (JsonElement el : hhJsonArr) {
+						JsonObject hhJson = el.getAsJsonObject();
+						try {
+							if (hhJson.has("houseoldId") && !hhJson.get("houseoldId").isJsonNull()
+									&& hhJson.has("gpsTimestamp")
+									&& !hhJson.get("gpsTimestamp").isJsonNull()) {
+								hhTimestampMap.put(
+										Long.parseLong(hhJson.get("houseoldId").getAsString()),
+										hhJson.get("gpsTimestamp").getAsLong());
+							}
+						} catch (NumberFormatException ignored) {}
+					}
+
+					for (RMNCHHouseHoldDetails obj : houseHoldList) {
+						if(!rMNCHHouseHoldDetailsRepo
+								.getByHouseHoldID(obj.getHouseoldId()).isEmpty()){
+							RMNCHHouseHoldDetails temp = rMNCHHouseHoldDetailsRepo
+									.getByHouseHoldID(obj.getHouseoldId()).get(0);
+							if (temp != null)
+								obj.setHouseHoldDetailsId(temp.getHouseHoldDetailsId());
+							if (hhTimestampMap.containsKey(obj.getHouseoldId()))
+								obj.setGpsTimestamp(new Timestamp(hhTimestampMap.get(obj.getHouseoldId())));
+						}
+						// Set VanID/ParkingPlaceID for both NEW and existing households — this must
+						// stay OUTSIDE the "household already exists" block above (it's regressed
+						// back inside there twice already via merges), otherwise a brand-new
+						// household never gets VanID stamped, breaking van-scoped sync.
+						if (obj.getVanID() == null && vanID != null) {
+							obj.setVanID(vanID);
+							obj.setParkingPlaceID(parkingPlaceID);
+						}
+						// STOP-750: the tablet re-sends a household with every member push, with its own
+						// "P" once it has pushed it before; that must not mark it uploaded on this van.
+						obj.setProcessed(PENDING_UPLOAD);
+					}
+					houseHoldList = (ArrayList<RMNCHHouseHoldDetails>) rMNCHHouseHoldDetailsRepo
+							.saveAll(houseHoldList);
+					// The `id`/VanSerialNo field is Gson-collision-prone (see repo javadoc) —
+					// force it back to each row's own PK after save.
+					houseHoldList.forEach((n) -> rMNCHHouseHoldDetailsRepo
+							.updateVanSerialNo(n.getHouseHoldDetailsId()));
+					// success response
+					houseHoldList.forEach((n) -> houseHoldDetailsIds.add(n.getId()));
+				}
 
 			} else
 				throw new Exception("invalid/empty sync request data.");
@@ -1105,6 +1110,12 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 				rMNCHBenContactRepo.save(contact);
 			}
 		}
+	}
+
+	/** True when the request has the key as a non-empty JSON array. */
+	static boolean hasItems(JsonObject jsnOBJ, String key) {
+		return jsnOBJ != null && jsnOBJ.has(key) && jsnOBJ.get(key).isJsonArray()
+				&& jsnOBJ.getAsJsonArray(key).size() > 0;
 	}
 
 	private boolean hasAnthropometryData(RMNCHBeneficiaryDetailsRmnch obj) {
