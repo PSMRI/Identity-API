@@ -249,6 +249,8 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 										obj.setGpsTimestamp(new Timestamp(demog.get("gpsTimestamp").getAsLong()));
 									if (demog.has("isGpsUnavailable") && !demog.get("isGpsUnavailable").isJsonNull())
 										obj.setIsGpsUnavailable(demog.get("isGpsUnavailable").getAsBoolean());
+									if (demog.has("gpsUnavailableReason") && !demog.get("gpsUnavailableReason").isJsonNull())
+										obj.setGpsUnavailableReason(demog.get("gpsUnavailableReason").getAsString());
 									// STOP-444 followup fix: same source object, previously never read for
 									// anything but GPS.
 									if (demog.has("occupation") && !demog.get("occupation").isJsonNull())
@@ -274,6 +276,7 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 									if (demog.has("residentialAreaId") && !demog.get("residentialAreaId").isJsonNull())
 										obj.setResidentialAreaId(demog.get("residentialAreaId").getAsInt());
 								}
+								normalizeGps(obj);
 								// STOP-444 followup fix: phone number is sent as benPhoneMaps[0].phoneNo, not
 								// a flat field — same lowercase-key mismatch problem as village/block below.
 								JsonObject benJsonForPhone = benRawMap.get(obj.getBenficieryid());
@@ -318,6 +321,7 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 													obj.getBenficieryid(), benRegID, pushedBy, temp.getCreatedBy(), missing);
 										} else {
 											keepSavedPlaceAndLocation(obj, temp);
+											keepSavedGps(obj, temp);
 											keepSavedHousehold(obj, temp);
 										}
 										obj.setRegistrationDate(earliestPlausible(temp.getRegistrationDate(),
@@ -867,6 +871,56 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 	}
 
 	/**
+	 * Makes the GPS fields of a push consistent, for new and existing beneficiaries alike:
+	 * GPS unavailable -> no coordinates, digipin or timestamp are kept (the app sends 0.0 or
+	 * nothing); GPS available -> no unavailable-reason is kept.
+	 */
+	static void normalizeGps(RMNCHBeneficiaryDetailsRmnch incoming) {
+		if (Boolean.TRUE.equals(incoming.getIsGpsUnavailable())) {
+			incoming.setLatitude(null);
+			incoming.setLongitude(null);
+			incoming.setDigipin(null);
+			incoming.setGpsTimestamp(null);
+		} else {
+			incoming.setGpsUnavailableReason(null);
+		}
+	}
+
+	/**
+	 * GPS state of an update to an existing beneficiary; runs after {@link #normalizeGps}. The
+	 * update overwrites the whole row, and the app sends isGpsUnavailable=false by default, so:
+	 * <ul>
+	 * <li>GPS unavailable: coordinates stay cleared; a blank reason keeps the stored one.</li>
+	 * <li>Coordinates sent: GPS available, reason stays cleared; an empty digipin or timestamp
+	 * keeps the stored one.</li>
+	 * <li>Neither: the push carries no location; the stored flag, reason and coordinates are kept,
+	 * and a digipin or timestamp is kept only where the push leaves it empty.</li>
+	 * </ul>
+	 */
+	static void keepSavedGps(RMNCHBeneficiaryDetailsRmnch incoming, RMNCHBeneficiaryDetailsRmnch saved) {
+		if (Boolean.TRUE.equals(incoming.getIsGpsUnavailable())) {
+			if (!hasText(incoming.getGpsUnavailableReason()) && Boolean.TRUE.equals(saved.getIsGpsUnavailable()))
+				incoming.setGpsUnavailableReason(saved.getGpsUnavailableReason());
+			return;
+		}
+		if (hasCoordinate(incoming.getLatitude()) || hasCoordinate(incoming.getLongitude())) {
+			if (!hasText(incoming.getDigipin()))
+				incoming.setDigipin(saved.getDigipin());
+			if (incoming.getGpsTimestamp() == null)
+				incoming.setGpsTimestamp(saved.getGpsTimestamp());
+			return;
+		}
+		incoming.setIsGpsUnavailable(saved.getIsGpsUnavailable());
+		incoming.setGpsUnavailableReason(saved.getGpsUnavailableReason());
+		incoming.setLatitude(saved.getLatitude());
+		incoming.setLongitude(saved.getLongitude());
+		if (!hasText(incoming.getDigipin()))
+			incoming.setDigipin(saved.getDigipin());
+		if (incoming.getGpsTimestamp() == null)
+			incoming.setGpsTimestamp(saved.getGpsTimestamp());
+	}
+
+	/**
 	 * A device-supplied CreatedDate is trustworthy only if it is non-null,
 	 * not the classic unset-clock epoch default, and not after the current
 	 * server time (an offline capture can only have happened before the sync
@@ -960,14 +1014,7 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 			incoming.setOtherPlaceOfCurrentLiving(saved.getOtherPlaceOfCurrentLiving());
 		if (!hasText(incoming.getInstitutionName()))
 			incoming.setInstitutionName(saved.getInstitutionName());
-		if (!hasText(incoming.getDigipin()))
-			incoming.setDigipin(saved.getDigipin());
-		if (incoming.getGpsTimestamp() == null)
-			incoming.setGpsTimestamp(saved.getGpsTimestamp());
-		if (!hasCoordinate(incoming.getLatitude()) && !hasCoordinate(incoming.getLongitude())) {
-			incoming.setLatitude(saved.getLatitude());
-			incoming.setLongitude(saved.getLongitude());
-		}
+		// GPS fields (lat/long, digipin, timestamp, unavailable flag/reason): see keepSavedGps.
 		if (!hasText(incoming.getMobilenoofRelation())) {
 			incoming.setMobilenoofRelation(saved.getMobilenoofRelation());
 			if (incoming.getMobilenoofRelationId() == null || incoming.getMobilenoofRelationId() == 0)
