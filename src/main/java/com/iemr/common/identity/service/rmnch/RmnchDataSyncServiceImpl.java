@@ -893,7 +893,8 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 	 * <li>GPS unavailable: coordinates stay cleared; a blank reason keeps the stored one.</li>
 	 * <li>Coordinates sent: GPS available, reason stays cleared; an empty digipin or timestamp
 	 * keeps the stored one.</li>
-	 * <li>Neither: the push carries no location; every stored GPS field is kept.</li>
+	 * <li>Neither: the push carries no location; the stored flag, reason and coordinates are kept,
+	 * and a digipin or timestamp is kept only where the push leaves it empty.</li>
 	 * </ul>
 	 */
 	static void keepSavedGps(RMNCHBeneficiaryDetailsRmnch incoming, RMNCHBeneficiaryDetailsRmnch saved) {
@@ -913,8 +914,10 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 		incoming.setGpsUnavailableReason(saved.getGpsUnavailableReason());
 		incoming.setLatitude(saved.getLatitude());
 		incoming.setLongitude(saved.getLongitude());
-		incoming.setDigipin(saved.getDigipin());
-		incoming.setGpsTimestamp(saved.getGpsTimestamp());
+		if (!hasText(incoming.getDigipin()))
+			incoming.setDigipin(saved.getDigipin());
+		if (incoming.getGpsTimestamp() == null)
+			incoming.setGpsTimestamp(saved.getGpsTimestamp());
 	}
 
 	/**
