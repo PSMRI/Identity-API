@@ -93,13 +93,13 @@ class HealthServiceTest {
 
 	/** Builds the service with Elasticsearch switched off. */
 	private HealthService serviceWithoutElasticsearch(RedisTemplate<String, Object> redis) {
-		return new HealthService(dataSource, redis, "localhost", 9200, false, "amrit_data", false);
+		return new HealthService(dataSource, redis, "localhost", 9200, false, "amrit_data", false, "", "");
 	}
 
 	/** Builds the service with a mocked Elasticsearch client already in place. */
 	private HealthService serviceWithElasticsearch(boolean indexingRequired) {
 		HealthService service = new HealthService(dataSource, null, "localhost", 9200, true, "amrit_data",
-				indexingRequired);
+				indexingRequired, "", "");
 		ReflectionTestUtils.setField(service, "elasticsearchRestClient", restClient);
 		ReflectionTestUtils.setField(service, "elasticsearchClientReady", true);
 		return service;
@@ -571,7 +571,7 @@ class HealthServiceTest {
 		@Test
 		@DisplayName("an enabled but uninitialised client is reported DOWN rather than skipped")
 		void uninitialisedClientIsReportedDown() throws Exception {
-			HealthService service = new HealthService(dataSource, null, "localhost", 9200, true, "amrit_data", false);
+			HealthService service = new HealthService(dataSource, null, "localhost", 9200, true, "amrit_data", false, "", "");
 			ReflectionTestUtils.setField(service, "elasticsearchClientReady", true);
 
 			Map<String, Object> health = service.checkHealth();
@@ -623,7 +623,7 @@ class HealthServiceTest {
 			disabled.init();
 			assertFalse((Boolean) ReflectionTestUtils.getField(disabled, "elasticsearchClientReady"));
 
-			HealthService enabled = new HealthService(dataSource, null, "localhost", 9200, true, "amrit_data", false);
+			HealthService enabled = new HealthService(dataSource, null, "localhost", 9200, true, "amrit_data", false, "", "");
 			enabled.init();
 			assertTrue((Boolean) ReflectionTestUtils.getField(enabled, "elasticsearchClientReady"));
 			enabled.cleanup();
@@ -653,7 +653,7 @@ class HealthServiceTest {
 		@Test
 		@DisplayName("an absent target index name falls back to the default index")
 		void absentTargetIndexFallsBackToDefault() {
-			HealthService service = new HealthService(dataSource, null, "localhost", 9200, false, null, false);
+			HealthService service = new HealthService(dataSource, null, "localhost", 9200, false, null, false, "", "");
 
 			assertEquals("amrit_data", ReflectionTestUtils.getField(service, "elasticsearchTargetIndex"));
 		}

@@ -37,23 +37,23 @@ class RMNCHMobileAppControllerTest {
 	@Test
 	@DisplayName("syncDataToAmrit returns service payload on success")
 	void syncDataToAmritSuccess() throws Exception {
-		when(rmnchDataSyncService.syncDataToAmrit("{\"a\":1}")).thenReturn("synced");
+		when(rmnchDataSyncService.syncDataToAmrit("{\"a\":1}", AUTH)).thenReturn("synced");
 
-		assertSuccess(controller.syncDataToAmrit("{\"a\":1}"), "synced");
+		assertSuccess(controller.syncDataToAmrit("{\"a\":1}", AUTH), "synced");
 	}
 
 	@Test
 	@DisplayName("syncDataToAmrit reports null request as an error")
 	void syncDataToAmritNullRequest() throws Exception {
-		assertFailure(controller.syncDataToAmrit(null), "Invalid/NULL request obj");
+		assertFailure(controller.syncDataToAmrit(null, AUTH), "Invalid/NULL request obj");
 	}
 
 	@Test
 	@DisplayName("syncDataToAmrit wraps service failure")
 	void syncDataToAmritFailure() throws Exception {
-		when(rmnchDataSyncService.syncDataToAmrit(anyString())).thenThrow(new RuntimeException("sync boom"));
+		when(rmnchDataSyncService.syncDataToAmrit(anyString(), anyString())).thenThrow(new RuntimeException("sync boom"));
 
-		assertFailure(controller.syncDataToAmrit("{}"), "Error in RMNCH mobile data sync");
+		assertFailure(controller.syncDataToAmrit("{}", AUTH), "Error in RMNCH mobile data sync");
 	}
 
 	@Test

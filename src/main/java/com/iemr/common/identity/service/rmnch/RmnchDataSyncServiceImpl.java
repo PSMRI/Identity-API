@@ -30,8 +30,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
@@ -190,7 +192,14 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 
 				BigInteger benRegID = null;
 
-				if (jsnOBJ != null && jsnOBJ.has("beneficiaryDetails")) {
+				// AMM-2786: a household, CBAC or birth record can be sent without beneficiaries
+				// (e.g. an edit to household-only fields), so each part is saved on its own;
+				// only a request with none of them is rejected.
+				if (!hasItems(jsnOBJ, "beneficiaryDetails") && !hasItems(jsnOBJ, "houseHoldDetails")
+						&& !hasItems(jsnOBJ, "cBACDetails") && !hasItems(jsnOBJ, "bornBirthDeatils"))
+					throw new Exception("invalid/empty sync request data.");
+
+				if (hasItems(jsnOBJ, "beneficiaryDetails")) {
 					RMNCHBeneficiaryDetailsRmnch[] objArr = InputMapper.gson()
 							.fromJson(jsnOBJ.get("beneficiaryDetails"), RMNCHBeneficiaryDetailsRmnch[].class);
 					List<RMNCHBeneficiaryDetailsRmnch> benDetailsExtraList = Arrays.asList(objArr);
@@ -209,6 +218,8 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 							// lowercase keys (e.g. "villageid") that don't case-match the Java fields, and
 							// i_bendemographics/benPhoneMaps are nested, not flat.
 							Map<BigInteger, JsonObject> benRawMap = new HashMap<>();
+							// STOP-895: out-of-date copies; their photo is not saved
+							Set<BigInteger> staleBenRegIds = new HashSet<>();
 							JsonArray benJsonArr = jsnOBJ.getAsJsonArray("beneficiaryDetails");
 							for (JsonElement el : benJsonArr) {
 								JsonObject benJson = el.getAsJsonObject();
@@ -238,6 +249,8 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 										obj.setGpsTimestamp(new Timestamp(demog.get("gpsTimestamp").getAsLong()));
 									if (demog.has("isGpsUnavailable") && !demog.get("isGpsUnavailable").isJsonNull())
 										obj.setIsGpsUnavailable(demog.get("isGpsUnavailable").getAsBoolean());
+									if (demog.has("gpsUnavailableReason") && !demog.get("gpsUnavailableReason").isJsonNull())
+										obj.setGpsUnavailableReason(demog.get("gpsUnavailableReason").getAsString());
 									// STOP-444 followup fix: same source object, previously never read for
 									// anything but GPS.
 									if (demog.has("occupation") && !demog.get("occupation").isJsonNull())
@@ -263,6 +276,7 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 									if (demog.has("residentialAreaId") && !demog.get("residentialAreaId").isJsonNull())
 										obj.setResidentialAreaId(demog.get("residentialAreaId").getAsInt());
 								}
+								normalizeGps(obj);
 								// STOP-444 followup fix: phone number is sent as benPhoneMaps[0].phoneNo, not
 								// a flat field — same lowercase-key mismatch problem as village/block below.
 								JsonObject benJsonForPhone = benRawMap.get(obj.getBenficieryid());
@@ -298,6 +312,7 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 														: null;
 										staleCopy = isStaleCopy(obj, temp, pushedBy);
 										if (staleCopy) {
+											staleBenRegIds.add(benRegID);
 											String missing = temp.getHouseoldId() != null ? "household " + temp.getHouseoldId()
 													: "place of living";
 											keepSavedRow(obj, temp);
@@ -306,6 +321,7 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 													obj.getBenficieryid(), benRegID, pushedBy, temp.getCreatedBy(), missing);
 										} else {
 											keepSavedPlaceAndLocation(obj, temp);
+											keepSavedGps(obj, temp);
 											keepSavedHousehold(obj, temp);
 										}
 										obj.setRegistrationDate(earliestPlausible(temp.getRegistrationDate(),
@@ -474,6 +490,9 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 							// update beneficiary data in i_beneficiarydetails table
 							rMNCHBenDetailsRepo.saveAll(benDetailsList);
 
+							// STOP-895: save the photo sent with an edit
+							saveEditedPhotos(benDetailsOriginalList, staleBenRegIds);
+
 							// Write anthropometry (height/weight/bmi/temperature) to db_iemr.t_phy_anthropometry /
 							// t_phy_vitals — i_beneficiarydetails_rmnch has no these columns. FLW-API getBeneficiaryData
 							// and the nurse exam save read them from there.
@@ -483,118 +502,116 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 									writeVitals(obj);
 								}
 							}
+					}
+				}
 
-						// born birth details
-						if (jsnOBJ != null && jsnOBJ.has("bornBirthDeatils")) {
-							RMNCHBornBirthDetails[] objArr1 = InputMapper.gson()
-									.fromJson(jsnOBJ.get("bornBirthDeatils"), RMNCHBornBirthDetails[].class);
-							List<RMNCHBornBirthDetails> bornBirthList = Arrays.asList(objArr1);
-							for (RMNCHBornBirthDetails obj : bornBirthList) {
-								benRegID = rMNCHMBenRegIdMapRepo.getRegID(obj.getBenficieryid());
-								obj.setBenRegId(benRegID);
-								if(!rMNCHBornBirthDetailsRepo.getByRegID(benRegID).isEmpty()){
-									RMNCHBornBirthDetails temp = rMNCHBornBirthDetailsRepo.getByRegID(benRegID).get(0);
-									if (temp != null)
-										obj.setBornBirthDeatilsId(temp.getBornBirthDeatilsId());
-								}
-								if (obj.getVanID() == null && vanID != null) {
-									obj.setVanID(vanID);
-									obj.setParkingPlaceID(parkingPlaceID);
-								}
-								obj.setProcessed(PENDING_UPLOAD);
-							}
-							bornBirthList = (ArrayList<RMNCHBornBirthDetails>) rMNCHBornBirthDetailsRepo
-									.saveAll(bornBirthList);
-							// success response
-							bornBirthList.forEach((n) -> bornBirthDeatilsIds.add(n.getId()));
+				// born birth details
+				if (hasItems(jsnOBJ, "bornBirthDeatils")) {
+					RMNCHBornBirthDetails[] objArr1 = InputMapper.gson()
+							.fromJson(jsnOBJ.get("bornBirthDeatils"), RMNCHBornBirthDetails[].class);
+					List<RMNCHBornBirthDetails> bornBirthList = Arrays.asList(objArr1);
+					for (RMNCHBornBirthDetails obj : bornBirthList) {
+						benRegID = rMNCHMBenRegIdMapRepo.getRegID(obj.getBenficieryid());
+						obj.setBenRegId(benRegID);
+						if(!rMNCHBornBirthDetailsRepo.getByRegID(benRegID).isEmpty()){
+							RMNCHBornBirthDetails temp = rMNCHBornBirthDetailsRepo.getByRegID(benRegID).get(0);
+							if (temp != null)
+								obj.setBornBirthDeatilsId(temp.getBornBirthDeatilsId());
 						}
-						// CBAC details
-						if (jsnOBJ != null && jsnOBJ.has("cBACDetails")) {
-							RMNCHCBACdetails[] objArr2 = InputMapper.gson().fromJson(jsnOBJ.get("cBACDetails"),
-									RMNCHCBACdetails[].class);
-							List<RMNCHCBACdetails> cbacList = Arrays.asList(objArr2);
-
-							for (RMNCHCBACdetails obj : cbacList) {
-								benRegID = rMNCHMBenRegIdMapRepo.getRegID(obj.getBenficieryid());
-								obj.setBenRegId(benRegID);
-								obj.setConfirmed_hrp("Not checked");
-								obj.setConfirmed_ncd("Not checked");
-								obj.setConfirmed_tb("Not checked");
-								obj.setConfirmed_ncd_diseases("Not checked");
-								obj.setDiagnosis_status("pending");
-								if(!rMNCHCBACDetailsRepo.getByRegID(benRegID).isEmpty()){
-									RMNCHCBACdetails temp = rMNCHCBACDetailsRepo.getByRegID(benRegID).get(0);
-									if (temp != null)
-										obj.setCBACDetailsid(temp.getCBACDetailsid());
-								}
-								if (obj.getVanID() == null && vanID != null) {
-									obj.setVanID(vanID);
-									obj.setParkingPlaceID(parkingPlaceID);
-								}
-								obj.setProcessed(PENDING_UPLOAD);
-							}
-
-							cbacList = (ArrayList<RMNCHCBACdetails>) rMNCHCBACDetailsRepo.saveAll(cbacList);
-							// success response
-							cbacList.forEach((n) -> cBACDetailsIds.add(n.getId()));
+						if (obj.getVanID() == null && vanID != null) {
+							obj.setVanID(vanID);
+							obj.setParkingPlaceID(parkingPlaceID);
 						}
-						// house hold details
-						if (jsnOBJ != null && jsnOBJ.has("houseHoldDetails")) {
-							RMNCHHouseHoldDetails[] objArr3 = InputMapper.gson()
-									.fromJson(jsnOBJ.get("houseHoldDetails"), RMNCHHouseHoldDetails[].class);
-							List<RMNCHHouseHoldDetails> houseHoldList = Arrays.asList(objArr3);
+						obj.setProcessed(PENDING_UPLOAD);
+					}
+					bornBirthList = (ArrayList<RMNCHBornBirthDetails>) rMNCHBornBirthDetailsRepo
+							.saveAll(bornBirthList);
+					// success response
+					bornBirthList.forEach((n) -> bornBirthDeatilsIds.add(n.getId()));
+				}
+				// CBAC details
+				if (hasItems(jsnOBJ, "cBACDetails")) {
+					RMNCHCBACdetails[] objArr2 = InputMapper.gson().fromJson(jsnOBJ.get("cBACDetails"),
+							RMNCHCBACdetails[].class);
+					List<RMNCHCBACdetails> cbacList = Arrays.asList(objArr2);
 
-							// Build gpsTimestamp map (sent as string, needs manual parse)
-							Map<Long, Long> hhTimestampMap = new HashMap<>();
-							JsonArray hhJsonArr = jsnOBJ.getAsJsonArray("houseHoldDetails");
-							for (JsonElement el : hhJsonArr) {
-								JsonObject hhJson = el.getAsJsonObject();
-								try {
-									if (hhJson.has("houseoldId") && !hhJson.get("houseoldId").isJsonNull()
-											&& hhJson.has("gpsTimestamp")
-											&& !hhJson.get("gpsTimestamp").isJsonNull()) {
-										hhTimestampMap.put(
-												Long.parseLong(hhJson.get("houseoldId").getAsString()),
-												hhJson.get("gpsTimestamp").getAsLong());
-									}
-								} catch (NumberFormatException ignored) {}
-							}
-
-							for (RMNCHHouseHoldDetails obj : houseHoldList) {
-								if(!rMNCHHouseHoldDetailsRepo
-										.getByHouseHoldID(obj.getHouseoldId()).isEmpty()){
-									RMNCHHouseHoldDetails temp = rMNCHHouseHoldDetailsRepo
-											.getByHouseHoldID(obj.getHouseoldId()).get(0);
-									if (temp != null)
-										obj.setHouseHoldDetailsId(temp.getHouseHoldDetailsId());
-									if (hhTimestampMap.containsKey(obj.getHouseoldId()))
-										obj.setGpsTimestamp(new Timestamp(hhTimestampMap.get(obj.getHouseoldId())));
-								}
-								// Set VanID/ParkingPlaceID for both NEW and existing households — this must
-								// stay OUTSIDE the "household already exists" block above (it's regressed
-								// back inside there twice already via merges), otherwise a brand-new
-								// household never gets VanID stamped, breaking van-scoped sync.
-								if (obj.getVanID() == null && vanID != null) {
-									obj.setVanID(vanID);
-									obj.setParkingPlaceID(parkingPlaceID);
-								}
-								// STOP-750: the tablet re-sends a household with every member push, with its own
-								// "P" once it has pushed it before; that must not mark it uploaded on this van.
-								obj.setProcessed(PENDING_UPLOAD);
-							}
-							houseHoldList = (ArrayList<RMNCHHouseHoldDetails>) rMNCHHouseHoldDetailsRepo
-									.saveAll(houseHoldList);
-							// The `id`/VanSerialNo field is Gson-collision-prone (see repo javadoc) —
-							// force it back to each row's own PK after save.
-							houseHoldList.forEach((n) -> rMNCHHouseHoldDetailsRepo
-									.updateVanSerialNo(n.getHouseHoldDetailsId()));
-							// success response
-							houseHoldList.forEach((n) -> houseHoldDetailsIds.add(n.getId()));
+					for (RMNCHCBACdetails obj : cbacList) {
+						benRegID = rMNCHMBenRegIdMapRepo.getRegID(obj.getBenficieryid());
+						obj.setBenRegId(benRegID);
+						obj.setConfirmed_hrp("Not checked");
+						obj.setConfirmed_ncd("Not checked");
+						obj.setConfirmed_tb("Not checked");
+						obj.setConfirmed_ncd_diseases("Not checked");
+						obj.setDiagnosis_status("pending");
+						if(!rMNCHCBACDetailsRepo.getByRegID(benRegID).isEmpty()){
+							RMNCHCBACdetails temp = rMNCHCBACDetailsRepo.getByRegID(benRegID).get(0);
+							if (temp != null)
+								obj.setCBACDetailsid(temp.getCBACDetailsid());
 						}
-					} else
-						throw new Exception("invalid/empty beneficiary request data.");
-				} else
-					throw new Exception("invalid/empty beneficiary request data.");
+						if (obj.getVanID() == null && vanID != null) {
+							obj.setVanID(vanID);
+							obj.setParkingPlaceID(parkingPlaceID);
+						}
+						obj.setProcessed(PENDING_UPLOAD);
+					}
+
+					cbacList = (ArrayList<RMNCHCBACdetails>) rMNCHCBACDetailsRepo.saveAll(cbacList);
+					// success response
+					cbacList.forEach((n) -> cBACDetailsIds.add(n.getId()));
+				}
+				// house hold details
+				if (hasItems(jsnOBJ, "houseHoldDetails")) {
+					RMNCHHouseHoldDetails[] objArr3 = InputMapper.gson()
+							.fromJson(jsnOBJ.get("houseHoldDetails"), RMNCHHouseHoldDetails[].class);
+					List<RMNCHHouseHoldDetails> houseHoldList = Arrays.asList(objArr3);
+
+					// Build gpsTimestamp map (sent as string, needs manual parse)
+					Map<Long, Long> hhTimestampMap = new HashMap<>();
+					JsonArray hhJsonArr = jsnOBJ.getAsJsonArray("houseHoldDetails");
+					for (JsonElement el : hhJsonArr) {
+						JsonObject hhJson = el.getAsJsonObject();
+						try {
+							if (hhJson.has("houseoldId") && !hhJson.get("houseoldId").isJsonNull()
+									&& hhJson.has("gpsTimestamp")
+									&& !hhJson.get("gpsTimestamp").isJsonNull()) {
+								hhTimestampMap.put(
+										Long.parseLong(hhJson.get("houseoldId").getAsString()),
+										hhJson.get("gpsTimestamp").getAsLong());
+							}
+						} catch (NumberFormatException ignored) {}
+					}
+
+					for (RMNCHHouseHoldDetails obj : houseHoldList) {
+						if(!rMNCHHouseHoldDetailsRepo
+								.getByHouseHoldID(obj.getHouseoldId()).isEmpty()){
+							RMNCHHouseHoldDetails temp = rMNCHHouseHoldDetailsRepo
+									.getByHouseHoldID(obj.getHouseoldId()).get(0);
+							if (temp != null)
+								obj.setHouseHoldDetailsId(temp.getHouseHoldDetailsId());
+							if (hhTimestampMap.containsKey(obj.getHouseoldId()))
+								obj.setGpsTimestamp(new Timestamp(hhTimestampMap.get(obj.getHouseoldId())));
+						}
+						// Set VanID/ParkingPlaceID for both NEW and existing households — this must
+						// stay OUTSIDE the "household already exists" block above (it's regressed
+						// back inside there twice already via merges), otherwise a brand-new
+						// household never gets VanID stamped, breaking van-scoped sync.
+						if (obj.getVanID() == null && vanID != null) {
+							obj.setVanID(vanID);
+							obj.setParkingPlaceID(parkingPlaceID);
+						}
+						// STOP-750: the tablet re-sends a household with every member push, with its own
+						// "P" once it has pushed it before; that must not mark it uploaded on this van.
+						obj.setProcessed(PENDING_UPLOAD);
+					}
+					houseHoldList = (ArrayList<RMNCHHouseHoldDetails>) rMNCHHouseHoldDetailsRepo
+							.saveAll(houseHoldList);
+					// The `id`/VanSerialNo field is Gson-collision-prone (see repo javadoc) —
+					// force it back to each row's own PK after save.
+					houseHoldList.forEach((n) -> rMNCHHouseHoldDetailsRepo
+							.updateVanSerialNo(n.getHouseHoldDetailsId()));
+					// success response
+					houseHoldList.forEach((n) -> houseHoldDetailsIds.add(n.getId()));
+				}
 
 			} else
 				throw new Exception("invalid/empty sync request data.");
@@ -854,6 +871,56 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 	}
 
 	/**
+	 * Makes the GPS fields of a push consistent, for new and existing beneficiaries alike:
+	 * GPS unavailable -> no coordinates, digipin or timestamp are kept (the app sends 0.0 or
+	 * nothing); GPS available -> no unavailable-reason is kept.
+	 */
+	static void normalizeGps(RMNCHBeneficiaryDetailsRmnch incoming) {
+		if (Boolean.TRUE.equals(incoming.getIsGpsUnavailable())) {
+			incoming.setLatitude(null);
+			incoming.setLongitude(null);
+			incoming.setDigipin(null);
+			incoming.setGpsTimestamp(null);
+		} else {
+			incoming.setGpsUnavailableReason(null);
+		}
+	}
+
+	/**
+	 * GPS state of an update to an existing beneficiary; runs after {@link #normalizeGps}. The
+	 * update overwrites the whole row, and the app sends isGpsUnavailable=false by default, so:
+	 * <ul>
+	 * <li>GPS unavailable: coordinates stay cleared; a blank reason keeps the stored one.</li>
+	 * <li>Coordinates sent: GPS available, reason stays cleared; an empty digipin or timestamp
+	 * keeps the stored one.</li>
+	 * <li>Neither: the push carries no location; the stored flag, reason and coordinates are kept,
+	 * and a digipin or timestamp is kept only where the push leaves it empty.</li>
+	 * </ul>
+	 */
+	static void keepSavedGps(RMNCHBeneficiaryDetailsRmnch incoming, RMNCHBeneficiaryDetailsRmnch saved) {
+		if (Boolean.TRUE.equals(incoming.getIsGpsUnavailable())) {
+			if (!hasText(incoming.getGpsUnavailableReason()) && Boolean.TRUE.equals(saved.getIsGpsUnavailable()))
+				incoming.setGpsUnavailableReason(saved.getGpsUnavailableReason());
+			return;
+		}
+		if (hasCoordinate(incoming.getLatitude()) || hasCoordinate(incoming.getLongitude())) {
+			if (!hasText(incoming.getDigipin()))
+				incoming.setDigipin(saved.getDigipin());
+			if (incoming.getGpsTimestamp() == null)
+				incoming.setGpsTimestamp(saved.getGpsTimestamp());
+			return;
+		}
+		incoming.setIsGpsUnavailable(saved.getIsGpsUnavailable());
+		incoming.setGpsUnavailableReason(saved.getGpsUnavailableReason());
+		incoming.setLatitude(saved.getLatitude());
+		incoming.setLongitude(saved.getLongitude());
+		if (!hasText(incoming.getDigipin()))
+			incoming.setDigipin(saved.getDigipin());
+		if (incoming.getGpsTimestamp() == null)
+			incoming.setGpsTimestamp(saved.getGpsTimestamp());
+	}
+
+	/**
 	 * A device-supplied CreatedDate is trustworthy only if it is non-null,
 	 * not the classic unset-clock epoch default, and not after the current
 	 * server time (an offline capture can only have happened before the sync
@@ -873,6 +940,63 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 		return value != null && !value.isBlank();
 	}
 
+	/**
+	 * STOP-895: a photo added or changed while editing a beneficiary was never saved, so other
+	 * tablets kept showing the old one. user_image is @Transient, so it is read from the list
+	 * kept before saveAll. Out-of-date copies from another tablet (STOP-752) are skipped.
+	 */
+	private void saveEditedPhotos(List<RMNCHBeneficiaryDetailsRmnch> received, Set<BigInteger> staleBenRegIds) {
+		for (RMNCHBeneficiaryDetailsRmnch obj : received) {
+			if (obj.getBenRegId() != null && hasText(obj.getUser_image())
+					&& !staleBenRegIds.contains(obj.getBenRegId())) {
+				saveBeneficiaryImage(obj);
+			}
+		}
+	}
+
+	/**
+	 * STOP-895: saves the photo sent with a beneficiary edit into i_beneficiaryimage. Updates the
+	 * beneficiary's image row, or creates one and links it in the mapping when there is none.
+	 * The row is saved as pending upload so the van's MMU sync sends it to central (STOP-750).
+	 */
+	private void saveBeneficiaryImage(RMNCHBeneficiaryDetailsRmnch obj) {
+		RMNCHMBeneficiarymapping mapping = rMNCHMBenMappingRepo.getByBenRegId(obj.getBenRegId());
+		if (mapping == null) {
+			logger.warn("Beneficiary sync: photo not saved, no mapping for benRegID {}", obj.getBenRegId());
+			return;
+		}
+		String user = hasText(obj.getUpdatedBy()) ? obj.getUpdatedBy() : obj.getCreatedBy();
+		Timestamp now = new Timestamp(System.currentTimeMillis());
+
+		RMNCHMBeneficiaryImage image = null;
+		if (mapping.getBenImageId() != null && mapping.getVanID() != null) {
+			image = rMNCHBenImageRepo.getByIdAndVanID(mapping.getBenImageId().longValue(),
+					mapping.getVanID());
+		}
+		boolean isNew = image == null;
+		if (isNew) {
+			image = new RMNCHMBeneficiaryImage();
+			image.setCreatedBy(user);
+			image.setCreatedDate(now);
+			image.setVanID(mapping.getVanID());
+			image.setParkingPlaceID(mapping.getParkingPlaceID());
+		} else if (obj.getUser_image().equals(image.getUser_image())) {
+			return; // same photo as saved: nothing changed, nothing to upload
+		}
+		image.setUser_image(obj.getUser_image());
+		image.setModifiedBy(user);
+		image.setLastModDate(now);
+		image.setProcessed(PENDING_UPLOAD);
+		image = rMNCHBenImageRepo.save(image);
+
+		if (isNew) {
+			// FLW getBeneficiaryData and the MMU sync find the row by VanSerialNo
+			rMNCHBenImageRepo.updateVanSerialNo(image.getBenImageId());
+			mapping.setBenImageId(image.getBenImageId());
+			rMNCHMBenMappingRepo.save(mapping);
+		}
+	}
+
 	private static boolean hasCoordinate(java.math.BigDecimal value) {
 		return value != null && value.signum() != 0;
 	}
@@ -890,14 +1014,7 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 			incoming.setOtherPlaceOfCurrentLiving(saved.getOtherPlaceOfCurrentLiving());
 		if (!hasText(incoming.getInstitutionName()))
 			incoming.setInstitutionName(saved.getInstitutionName());
-		if (!hasText(incoming.getDigipin()))
-			incoming.setDigipin(saved.getDigipin());
-		if (incoming.getGpsTimestamp() == null)
-			incoming.setGpsTimestamp(saved.getGpsTimestamp());
-		if (!hasCoordinate(incoming.getLatitude()) && !hasCoordinate(incoming.getLongitude())) {
-			incoming.setLatitude(saved.getLatitude());
-			incoming.setLongitude(saved.getLongitude());
-		}
+		// GPS fields (lat/long, digipin, timestamp, unavailable flag/reason): see keepSavedGps.
 		if (!hasText(incoming.getMobilenoofRelation())) {
 			incoming.setMobilenoofRelation(saved.getMobilenoofRelation());
 			if (incoming.getMobilenoofRelationId() == null || incoming.getMobilenoofRelationId() == 0)
@@ -1040,6 +1157,12 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 				rMNCHBenContactRepo.save(contact);
 			}
 		}
+	}
+
+	/** True when the request has the key as a non-empty JSON array. */
+	static boolean hasItems(JsonObject jsnOBJ, String key) {
+		return jsnOBJ != null && jsnOBJ.has(key) && jsnOBJ.get(key).isJsonArray()
+				&& jsnOBJ.getAsJsonArray(key).size() > 0;
 	}
 
 	private boolean hasAnthropometryData(RMNCHBeneficiaryDetailsRmnch obj) {
