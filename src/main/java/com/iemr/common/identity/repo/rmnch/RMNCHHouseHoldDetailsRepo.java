@@ -48,4 +48,9 @@ public interface RMNCHHouseHoldDetailsRepo extends CrudRepository<RMNCHHouseHold
 	@Modifying
 	@Query("UPDATE RMNCHHouseHoldDetails t SET t.id = :id WHERE t.houseHoldDetailsId = :id")
 	void updateVanSerialNo(@Param("id") Long id);
+
+	// FLW-1250: members registered in a household now (a total below this is not saved).
+	@Query(value = "SELECT COUNT(*) FROM i_beneficiarydetails_rmnch b WHERE b.houseoldId = :houseoldId "
+			+ "AND (b.Deleted IS NULL OR b.Deleted = 0)", nativeQuery = true)
+	long countRegisteredMembers(@Param("houseoldId") Long houseoldId);
 }

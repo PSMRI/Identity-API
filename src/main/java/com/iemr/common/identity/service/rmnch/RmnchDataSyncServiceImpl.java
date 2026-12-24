@@ -27,6 +27,7 @@ import java.sql.Timestamp;
 import java.text.SimpleDateFormat;
 import java.time.Period;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.HashMap;
@@ -79,6 +80,8 @@ import com.iemr.common.identity.repo.rmnch.RMNCHBeneficiaryDetailsRmnchRepo;
 import com.iemr.common.identity.repo.rmnch.RMNCHBornBirthDetailsRepo;
 import com.iemr.common.identity.repo.rmnch.RMNCHCBACDetailsRepo;
 import com.iemr.common.identity.repo.rmnch.RMNCHHouseHoldDetailsRepo;
+import com.iemr.common.identity.repo.rmnch.HouseholdMigrationLogRepo;
+import com.iemr.common.identity.data.rmnch.HouseholdMigrationLog;
 import com.iemr.common.identity.repo.rmnch.RMNCHMBenMappingRepo;
 import com.iemr.common.identity.domain.MBeneficiarydetail;
 import com.iemr.common.identity.repo.BenDetailRepo;
@@ -107,6 +110,10 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 	private RMNCHCBACDetailsRepo rMNCHCBACDetailsRepo;
 	@Autowired
 	private RMNCHHouseHoldDetailsRepo rMNCHHouseHoldDetailsRepo;
+
+	// FLW-1250: Migrant In / Migrant Out log (optional so a context without it, or a test, still syncs)
+	@Autowired(required = false)
+	private HouseholdMigrationLogRepo householdMigrationLogRepo;
 
 	@Autowired
 	private RMNCHBenAddressRepo rMNCHBenAddressRepo;
@@ -581,7 +588,14 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 						} catch (NumberFormatException ignored) {}
 					}
 
+					// FLW-1250: Migrant In / Migrant Out changes, saved with the households
+					List<HouseholdMigrationLog> migrationLogs = new ArrayList<>();
+					Timestamp syncTime = new Timestamp(System.currentTimeMillis());
 					for (RMNCHHouseHoldDetails obj : houseHoldList) {
+						// FLW-1250: the stored copy, read before this household overwrites it
+						List<RMNCHHouseHoldDetails> storedHousehold = obj.getHouseoldId() == null
+								? Collections.emptyList()
+								: rMNCHHouseHoldDetailsRepo.getByHouseHoldID(obj.getHouseoldId());
 						if(!rMNCHHouseHoldDetailsRepo
 								.getByHouseHoldID(obj.getHouseoldId()).isEmpty()){
 							RMNCHHouseHoldDetails temp = rMNCHHouseHoldDetailsRepo
@@ -602,9 +616,19 @@ public class RmnchDataSyncServiceImpl implements RmnchDataSyncService {
 						// STOP-750: the tablet re-sends a household with every member push, with its own
 						// "P" once it has pushed it before; that must not mark it uploaded on this van.
 						obj.setProcessed(PENDING_UPLOAD);
+						// FLW-1250: total / migrant rules; a changed status gives a log row
+						RMNCHHouseHoldDetails stored = storedHousehold == null || storedHousehold.isEmpty() ? null
+								: storedHousehold.get(0);
+						long registered = obj.getHouseoldId() == null ? 0
+								: rMNCHHouseHoldDetailsRepo.countRegisteredMembers(obj.getHouseoldId());
+						HouseholdMigrationLog migrationLog = HouseholdMigration.apply(obj, stored, registered, syncTime);
+						if (migrationLog != null)
+							migrationLogs.add(migrationLog);
 					}
 					houseHoldList = (ArrayList<RMNCHHouseHoldDetails>) rMNCHHouseHoldDetailsRepo
 							.saveAll(houseHoldList);
+					if (householdMigrationLogRepo != null && !migrationLogs.isEmpty())
+						householdMigrationLogRepo.saveAll(migrationLogs);
 					// The `id`/VanSerialNo field is Gson-collision-prone (see repo javadoc) —
 					// force it back to each row's own PK after save.
 					houseHoldList.forEach((n) -> rMNCHHouseHoldDetailsRepo

@@ -407,4 +407,29 @@ public class RMNCHHouseHoldDetails {
 	@Column(name = "gpsUnavailableReason")
 	private String gpsUnavailableReason;
 
+	// FLW-1250 Migrant Household (AMRIT-DB dbidentity V45__Migrant_Household.sql). totalHhMembers above
+	// is the household's "Total no. of family members".
+
+	@Expose
+	@Column(name = "isMigrantHousehold")
+	private Boolean isMigrantHousehold;
+
+	/** MIGRANT_IN or MIGRANT_OUT; null for a regular household. */
+	@Expose
+	@Column(name = "migrationStatus")
+	private String migrationStatus;
+
+	@Expose
+	@Column(name = "migrantInDate")
+	private Timestamp migrantInDate;
+
+	/** Date of moving out; null while Migrant In. */
+	@Expose
+	@Column(name = "migrantOutDate")
+	private Timestamp migrantOutDate;
+
+	@Expose
+	@Column(name = "migrationStatusUpdatedBy")
+	private String migrationStatusUpdatedBy;
+
 }
